@@ -1,4 +1,4 @@
-# IPV Automated — Détection d'Anomalies de Prix
+# IPV Automated: Détection d'Anomalies de Prix
 
 Système de surveillance de prix d'actifs financiers basé sur la détection statistique d'outliers via Z-score.
 
