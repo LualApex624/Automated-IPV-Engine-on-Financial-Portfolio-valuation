@@ -14,7 +14,7 @@ st.sidebar.title("Paramètres")
 ticker = st.sidebar.selectbox("Actif", TICKERS)
 model_name = st.sidebar.selectbox("Modèle de prix théorique", list(MODEL_REGISTRY.keys()))
 
-st.title("🔍 IPV Automated — Détection d'Anomalies de Prix")
+st.title(" IPV Automated: Détection d'Anomalies de Prix")
 st.caption(f"Actif : **{ticker}** · Modèle : **{model_name}** · Horizon : 5 ans daily")
 
 # ── Data pipeline ──────────────────────────────────────────────────────────────
@@ -86,7 +86,7 @@ fig.update_layout(
 st.plotly_chart(fig, use_container_width=True)
 
 # ── Anomaly table ──────────────────────────────────────────────────────────────
-st.subheader("📋 10 Dernières Anomalies")
+st.subheader("10 Dernières Anomalies")
 
 if anomalies.empty:
     st.info("Aucune anomalie détectée sur la période.")
