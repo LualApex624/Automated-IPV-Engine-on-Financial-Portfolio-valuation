@@ -18,7 +18,7 @@ st.title(" IPV Automated: Détection d'Anomalies de Prix")
 st.caption(f"Actif : **{ticker}** · Modèle : **{model_name}** · Horizon : 5 ans daily")
 
 # ── Data pipeline ──────────────────────────────────────────────────────────────
-@st.cache_data(show_spinner="Chargement des données…")
+@st.cache_data(show_spinner="Chargement des données…", ttl="1d")
 def build_dataset(ticker: str, model_name: str) -> pd.DataFrame:
     raw = fetch_raw(ticker)
     enriched = add_features(raw)
