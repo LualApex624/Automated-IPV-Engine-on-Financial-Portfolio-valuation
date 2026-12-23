@@ -118,7 +118,7 @@ else:
         return ""
 
     st.dataframe(
-        table.style.applymap(color_severity, subset=["Sévérité"]),
+        table.style.map(color_severity, subset=["Sévérité"]),
         use_container_width=True,
     )
 
