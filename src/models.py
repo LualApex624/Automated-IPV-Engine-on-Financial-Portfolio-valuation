@@ -3,8 +3,17 @@ import pandas as pd
 from sklearn.linear_model import LinearRegression
 from xgboost import XGBRegressor
 
+from src.features import SMA_WINDOW
+
 LAG_COLS = [f"lag_{i}" for i in range(1, 6)]
-XGB_FEATURES = LAG_COLS + ["volatility_20", "Volume"]
+XGB_FEATURES = LAG_COLS + [
+    "volatility_20",
+    "volume_lag_1",
+]
+
+# Minimum training window before the first XGBoost prediction; also the start of the
+# out-of-sample residual study for every model
+MIN_TRAIN = 60
 
 
 def predict_sma(df: pd.DataFrame) -> pd.Series:
@@ -32,13 +41,11 @@ def predict_linear(df: pd.DataFrame) -> pd.Series:
 
 
 def predict_xgboost(df: pd.DataFrame) -> pd.Series:
-    """Walk-forward XGBoost with lag, volatility, and volume features."""
+    """Walk-forward XGBoost with lagged price, volatility, and volume features (all known at t-1)."""
     close = df["Close"].values
     X = df[XGB_FEATURES].values
     predictions = np.full(len(df), np.nan)
 
-    # Minimum training window before first prediction
-    MIN_TRAIN = 60
     for i in range(MIN_TRAIN, len(df)):
         X_train = X[:i]
         y_train = close[:i]
@@ -59,4 +66,12 @@ MODEL_REGISTRY = {
     "SMA (Baseline)": predict_sma,
     "Régression Linéaire": predict_linear,
     "XGBoost": predict_xgboost,
+}
+
+# Std of each model's residual, in units of one-day volatility (1 if not listed).
+# P_t minus the mean of the N previous closes is approximately a weighted sum of the last
+# N daily returns with weights 1, (N-1)/N, ..., 1/N. With uncorrelated returns of equal
+# variance, its std is sqrt(sum of squared weights) one-day volatilities (~2.68 for N=20).
+RESIDUAL_HORIZON_SCALE = {
+    "SMA (Baseline)": float(np.sqrt(np.sum((np.arange(1, SMA_WINDOW + 1) / SMA_WINDOW) ** 2))),
 }
