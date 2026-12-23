@@ -1,11 +1,13 @@
+import numpy as np
 import streamlit as st
 import plotly.graph_objects as go
 import pandas as pd
 
 from src.data_loader import fetch_raw, TICKERS
 from src.features import add_features
-from src.models import MODEL_REGISTRY
+from src.models import MIN_TRAIN, MODEL_REGISTRY, RESIDUAL_HORIZON_SCALE
 from src.detector import detect_anomalies
+from src.diagnostics import distribution_stats, tail_frequencies
 
 st.set_page_config(page_title="IPV Anomaly Detector", layout="wide")
 
@@ -19,17 +21,18 @@ st.caption(f"Actif : **{ticker}** · Modèle : **{model_name}** · Horizon : 5 a
 
 # ── Data pipeline ──────────────────────────────────────────────────────────────
 @st.cache_data(show_spinner="Chargement des données…", ttl="1d")
-def build_dataset(ticker: str, model_name: str) -> pd.DataFrame:
+def build_dataset(ticker: str, model_name: str) -> tuple[pd.DataFrame, pd.Timestamp]:
     raw = fetch_raw(ticker)
     enriched = add_features(raw)
     predict_fn = MODEL_REGISTRY[model_name]
 
     # XGBoost walk-forward is slow — show a warning
     expected = predict_fn(enriched)
-    return detect_anomalies(enriched, expected)
+    scale = RESIDUAL_HORIZON_SCALE.get(model_name, 1.0)
+    return detect_anomalies(enriched, expected, scale), enriched.index[MIN_TRAIN]
 
 with st.spinner("Calcul en cours…"):
-    df = build_dataset(ticker, model_name)
+    df, oos_start = build_dataset(ticker, model_name)
 
 anomalies = df[df["is_anomaly"] == 1]
 critical = df[df["severity"] == "critical"]
@@ -119,11 +122,54 @@ else:
         use_container_width=True,
     )
 
+# ── Out-of-sample residual study ───────────────────────────────────────────────
+st.subheader("Distribution des Z-scores hors échantillon")
+
+z_oos = df.loc[oos_start:, "z_score"]
+stats = distribution_stats(z_oos)
+st.caption(
+    f"{stats['n']} prédictions walk-forward depuis le {oos_start:%d/%m/%Y} · "
+    f"moyenne {stats['mean']:+.2f} · écart-type {stats['std']:.2f} · "
+    f"asymétrie {stats['skew']:+.2f} · kurtosis en excès {stats['excess_kurtosis']:.2f} "
+    "(loi normale standard : 0, 1, 0, 0)"
+)
+
+freq = tail_frequencies(z_oos)
+st.table(pd.DataFrame({
+    "Seuil": [f"|Z| > {t:.0f}" for t in freq.index],
+    "Fréquence observée": freq["observed"].map("{:.2%}".format).values,
+    "Loi normale (théorique)": freq["theoretical"].map("{:.2%}".format).values,
+    "Observé / théorique": freq["ratio"].map("{:.1f}×".format).values,
+}).set_index("Seuil"))
+
+bound = max(4.0, np.ceil(z_oos.abs().max()))
+grid = np.linspace(-bound, bound, 400)
+hist = go.Figure()
+hist.add_trace(go.Histogram(
+    x=z_oos, histnorm="probability density",
+    xbins=dict(start=-bound, end=bound, size=0.25),
+    name="Z-scores observés", marker_color="#1f77b4", opacity=0.7,
+))
+hist.add_trace(go.Scatter(
+    x=grid, y=np.exp(-grid**2 / 2) / np.sqrt(2 * np.pi),
+    mode="lines", name="Loi normale standard", line=dict(color="#ff7f0e", width=2),
+))
+for threshold in freq.index:
+    for x in (-threshold, threshold):
+        hist.add_vline(x=x, line_dash="dot", line_color="gray", line_width=1)
+hist.update_layout(
+    xaxis_title="Z-score", yaxis_title="Densité", height=360,
+    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
+)
+st.plotly_chart(hist, use_container_width=True)
+
 st.divider()
 st.caption(
     "**Interprétation du Z-score** : un Z-score mesure l'écart entre le prix observé et le "
-    "prix théorique prédit, exprimé en unités de volatilité. |Z|>2 signale un mouvement "
-    "statistiquement inhabituel (≈ 5% de probabilité sous une loi normale). |Z|>3 indique "
-    "un événement extrême (≈ 0.3%) susceptible de refléter une news, un choc de liquidité "
-    "ou une manipulation de marché."
+    "prix théorique prédit, exprimé en unités de volatilité du prix (prix théorique × "
+    "volatilité des rendements sur les 20 jours précédents, ajustée à l'horizon du modèle pour la "
+    "SMA). Les seuils |Z|>2 et |Z|>3 sont des "
+    "niveaux d'alerte indicatifs, pas des probabilités : les Z-scores ne suivent pas forcément "
+    "une loi normale, et leur fréquence de dépassement dépend du modèle et de l'actif. Une alerte "
+    "peut refléter une news, un choc de liquidité, ou simplement une erreur du modèle."
 )
